@@ -49,7 +49,7 @@ function CreateServerInfoTab(tab_container, player)
     -- ADMIN CONTROLS
     if (player.admin) then
         player_list = {}
-        for _, p in pairs(game.connected_players) do
+        for _, p in pairs(game.players) do
             table.insert(player_list, p.name)
         end
 

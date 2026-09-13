@@ -938,6 +938,12 @@ function RemoveOrResetPlayer(player, remove_player)
     -- Remove a force if this player created it and they are the only one on it
     if ((#player_old_force.players == 0) and (player_old_force.name ~= storage.ocfg.gameplay.main_force_name)) then
         log("RemoveOrResetPlayer - FORCE REMOVED: " .. player_old_force.name)
+        for _,platform in pairs(player_old_force.platforms) do
+            log("Removing platform: " .. platform.name)
+            if (platform.valid) then
+                platform.destroy(0)
+            end
+        end
         game.merge_forces(player_old_force, "neutral")
     end
 

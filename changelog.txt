@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.2.5
+Change:
+    - modified to enable admin to ban players that are not connected to the server. 
+    Bug Fix: Fixed by Collins.
+      - fixed a bug that caused the mod to crash when a player loses the game, and has platforms.
+        All bases are being deleted for that player and team mates, but the platforms
+        are not being deleted, which causes the mod to crash when the player is removed from the game.
+---------------------------------------------------------------------------------------------------
 Version: 2.2.4
 Fix: Made by RBTCollins 8/5/2026
     The mod tracks unmanned cargo pods launched from space platforms (in storage.cargo_pods) so that 
