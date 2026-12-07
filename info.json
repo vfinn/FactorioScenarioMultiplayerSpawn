@@ -1,6 +1,6 @@
 {
   "name": "oarc-for-bno",
-  "version": "2.2.5",
+  "version": "2.2.7",
   "factorio_version": "2.1",
   "title": "Oarc Multiplayer Spawn for Brave New Oarc",
   "author": "Oarcinae & JustGoFly",
@@ -10,6 +10,15 @@
   "dependencies": [
     "base >= 2.1.9",
     "? space-age",
+    "(?) dangOreus" ,
+    "(?) Milestones",
+    "(?) space-exploration",
+    "(?) alien-biomes",
+    "(?) sonaxaton-research-queue",
+    "(?) helmod",
+    "(?) blueprint-sandboxes",
+    "(?) factorissimo-2-notnotmelon",
+    "(?) better-chat",
     "! rso-mod"
   ]
 }

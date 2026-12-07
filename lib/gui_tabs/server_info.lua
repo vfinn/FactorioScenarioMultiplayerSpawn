@@ -133,7 +133,7 @@ function ServerInfoTabGuiClick(event)
         if (pIndex ~= 0) then
             local resetPlayer = player_dropdown.get_item(pIndex)
 
-            if not game.players[resetPlayer] or not game.players[resetPlayer].connected then
+            if not game.players[resetPlayer] then       -- or not game.players[resetPlayer].connected    handling this in RemoveOrResetPlayer() instead, since we want to allow resetting offline players too
                 SendErrorMsgUsingName(player.name, {"oarc-player-not-found", resetPlayer})
                 return
             end
@@ -144,7 +144,7 @@ function ServerInfoTabGuiClick(event)
             end
 
             log("Resetting " .. resetPlayer)
-            RemoveOrResetPlayer(game.players[resetPlayer], false)
+            RemoveOrResetPlayer(game.players[resetPlayer], not game.players[resetPlayer].connected) -- If the player is offline, we want to remove them from the game entirely, otherwise just reset them
         else
             SendErrorMsgUsingName(player.name, {"oarc-player-none-selected"})
             return

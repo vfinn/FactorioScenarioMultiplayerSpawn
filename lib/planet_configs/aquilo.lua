@@ -26,6 +26,7 @@ AQUILO_SPAWN_CONFIG.radius_modifier = 0.5
 
 AQUILO_SPAWN_CONFIG.solid_resources = {}
 
+
 AQUILO_SPAWN_CONFIG.fluid_resources = {
     -- I don't like having these in fixed positions, the randomized placement feels more fitting.
     -- ["crude-oil"] =

@@ -75,6 +75,7 @@ function InitSpawnGlobalsAndForces()
     -- This is what any new player is assigned to when they join, even before they spawn.
     local main_force = CreatePlayerForce(storage.ocfg.gameplay.main_force_name)
     main_force.set_spawn_position({ x = 0, y = 0 }, storage.ocfg.gameplay.default_surface)
+    UnlockSpaceLocationForForce(main_force, storage.ocfg.gameplay.default_surface)
 
     CreateHoldingPenPermissionsGroup()
 end
@@ -227,6 +228,14 @@ function SeparateSpawnsPlayerRespawned(event)
     -- It's possible if player is dead, and then resets, we don't want to do anything else.
     if (surface_name == HOLDING_PEN_SURFACE_NAME) then return end
 
+    -- If the player was reset while dead, they have no home spawn, so send them to the holding pen instead.
+    if (FindPlayerHomeSpawn(player.name) == nil) then
+        SafeTeleport(player, game.surfaces[HOLDING_PEN_SURFACE_NAME], { x = 0, y = 0 })
+        return
+    end
+
+    -- If they picked a new spawn while dead, OnTickNilCharacterTeleportQueue will send them there.
+    if (storage.nil_character_teleport_queue[player.name] ~= nil) then return end
     -- If the mod isn't active on this surface, then ignore it.
     local surface_config = storage.oarc_surfaces[surface_name]
     if (surface_config == nil) or
@@ -311,6 +320,18 @@ function SeparateSpawnsPlayerChangedSurface(player, previous_surface_name, new_s
 
         -- Then just send them to their respawn point which they should have.
         if (player_spawn.generated) then
+            -- Unless they are riding a cargo pod already redirected to this spawn (OnCargoPodFinishedAscending), then
+            -- let it land with them inside.
+            local pod = player.cargo_pod
+            if (pod ~= nil) and pod.valid then
+                local destination = pod.cargo_pod_destination
+                if (destination.position ~= nil) and
+                    (destination.position.x == player_spawn.position.x) and
+                    (destination.position.y == player_spawn.position.y) then
+                    return
+                end
+            end
+
             TeleportPlayerToRespawnPoint(new_surface_name, player, false)
             return
 
@@ -634,8 +655,10 @@ function GenerateFinalSpawnPieces(delayed_spawn)
         game.surfaces[delayed_spawn.surface_name])
 
     -- Generate water strip only if we don't have a moat.
-    if (not delayed_spawn.moat or spawn_config.liquid_tile == "lava") then
-        GenerateStartingLiquidStrip(delayed_spawn, spawn_config, surface)
+    if not script.active_mods["VoidBlock"] then
+        if (not delayed_spawn.moat or spawn_config.liquid_tile == "lava") then
+            GenerateStartingLiquidStrip(delayed_spawn, spawn_config, surface)
+        end
     end
 
     -- Create the spawn resources here
@@ -921,7 +944,19 @@ function RemoveOrResetPlayer(player, remove_player)
 
     -- If this player is staying in the game, lets make sure we don't delete them along with the map chunks being
     -- cleared.
-    SafeTeleport(player, game.surfaces[HOLDING_PEN_SURFACE_NAME], {x=0,y=0})
+    if player.connected then
+        log("RemoveOrResetPlayer - cancelling research for " .. player.name)
+        -- Cancel only the research currently being worked on
+        player.force.cancel_current_research()
+
+        -- Or clear the whole queue
+        player.force.research_queue = {}
+        log("RemoveOrResetPlayer - Player is still connected, but still removing them from the game: " .. player.name)
+        remove_player = false
+        SafeTeleport(player, game.surfaces[HOLDING_PEN_SURFACE_NAME], {x=0,y=0})
+    else
+        log("RemoveOrResetPlayer - Player is offline, removing them from the game: " .. player.name)
+    end
     local player_old_force = player.force
     player.force = storage.ocfg.gameplay.main_force_name
     local player_name = player.name
@@ -1840,41 +1875,202 @@ function GetAllowedSurfaces()
     return surfaceList
 end
 
----Track the cargo pods coming down onto a planet
+---Get the destination surface of a cargo pod as a valid LuaSurface.
+---CargoDestination.surface is a SurfaceIdentification (index, name or LuaSurface), and the surface may have been
+---deleted (e.g. by another mod) while the pod is in flight, so this can return nil.
+---@param destination CargoDestination
+---@return LuaSurface?
+local function GetCargoPodDestinationSurface(destination)
+    local surface_id = destination.surface
+    if (surface_id == nil) then return nil end
+
+    ---@type LuaSurface?
+    local surface
+    if (type(surface_id) == "number") or (type(surface_id) == "string") then
+        surface = game.get_surface(surface_id)
+    else
+        surface = surface_id --[[@as LuaSurface]]
+    end
+
+    if (surface == nil) or (not surface.valid) then return nil end
+    return surface
+end
+
+---Only pods that are headed for a planet surface (not a specific station) need redirecting to a spawn.
+---Pods going to a station (landing pad or platform hub), orbit, or a platform are destroyed/handled by the game.
+---@param pod LuaEntity
+---@return boolean
+local function ShouldTrackCargoPod(pod)
+    local destination = pod.cargo_pod_destination
+    if (destination.type ~= defines.cargo_destination.surface) then
+        -- log("Not tracking cargo pod: " .. tostring(pod.unit_number) .. " - Destination type: " .. tostring(destination.type))
+        return false
+    end
+
+    -- If the destination surface was deleted (e.g. by another mod like Carna), the game sends the pod back to the
+    -- space platform that launched it, so there is nothing for us to do.
+    local surface = GetCargoPodDestinationSurface(destination)
+    if (surface == nil) then
+        log("Not tracking cargo pod: " .. tostring(pod.unit_number) .. " - Destination surface is missing or invalid.")
+        return false
+    end
+
+    -- log("Tracking cargo pod: " .. tostring(pod.unit_number) .. " - Destination surface: " .. surface.name .. " - Position: " .. serpent.line(destination.position))
+    return true
+end
+
+---Pods headed for a surface are only sent to a spawn if spawns are enabled on that surface and the force has no
+---landing pad there. If it has a pad, the pods land on it as normal.
+---@param force LuaForce
+---@param surface LuaSurface
+---@return boolean
+local function ShouldRedirectCargoPodsOnSurface(force, surface)
+    local oarc_surface = storage.oarc_surfaces[surface.name]
+    if (not oarc_surface or not (oarc_surface.primary or oarc_surface.secondary)) then return false end
+    return not DoesForceHaveLandingPadOnSurface(force, surface)
+end
+
+---Find the spawn a cargo pod belongs to on a surface. A pod with a player riding in it belongs to that player's spawn,
+---any other pod belongs to its force's spawn. The main force has no single spawn, so its cargo pods have none.
+---@param pod LuaEntity
+---@param player LuaPlayer? The player riding in the pod, if any.
+---@param surface LuaSurface
+---@return OarcUniqueSpawn?
+local function FindCargoPodSpawn(pod, player, surface)
+    if (player ~= nil) then
+        return FindPlayerSpawnOnSurface(player.name, surface.name)
+    end
+
+    local force = pod.force --[[@as LuaForce]] -- Always a LuaForce when read.
+    if (force.name == storage.ocfg.gameplay.main_force_name) then return nil end
+    return FindUniqueSpawnByForceForSurface(force, surface.name)[1]
+end
+
+---If a cargo pod headed for a planet surface belongs to a generated spawn there, point the pod at that spawn by
+---writing its destination position, so it lands there instead of at the map center.
+---@param pod LuaEntity
+---@param player LuaPlayer? The player riding in the pod, if any.
+---@return boolean redirected
+local function TryRedirectCargoPod(pod, player)
+    local destination = pod.cargo_pod_destination
+    if (destination.type ~= defines.cargo_destination.surface) then return false end
+
+    local surface = GetCargoPodDestinationSurface(destination)
+    if (surface == nil) or not ShouldRedirectCargoPodsOnSurface(pod.force --[[@as LuaForce]], surface) then return false end
+
+    local spawn = FindCargoPodSpawn(pod, player, surface)
+    if (spawn == nil) or (not spawn.generated) then return false end
+
+    destination.position = spawn.position
+    pod.cargo_pod_destination = destination
+    log("Redirected cargo pod " .. tostring(pod.unit_number) .. " to spawn on " .. surface.name .. " at " .. serpent.line(spawn.position))
+    return true
+end
+
+---When a cargo pod leaves a platform hub for a planet, start generating the secondary spawn it belongs to if there
+---isn't one yet. This gives the spawn the whole flight to generate, so the pod can usually be redirected to it in
+---OnCargoPodFinishedAscending. If it isn't ready in time, CargoPodHandlerOnTick handles the pod, or the player riding
+---in it waits in the holding pen (SeparateSpawnsPlayerChangedSurface).
+---@param event EventData.on_cargo_pod_started_ascending
+---@return nil
+function OnCargoPodStartedAscending(event)
+    local pod = event.cargo_pod
+    local destination = pod.cargo_pod_destination
+    if (destination.type ~= defines.cargo_destination.surface) then return end
+
+    local surface = GetCargoPodDestinationSurface(destination)
+    if (surface == nil) or not ShouldRedirectCargoPodsOnSurface(pod.force --[[@as LuaForce]], surface) then return end
+    if (not storage.oarc_surfaces[surface.name].secondary) then return end
+
+    -- The secondary spawn is created for the player riding in the pod, or otherwise for the force's host.
+    ---@type LuaPlayer?
+    local player = nil
+    ---@type LuaPlayer
+    local spawn_player
+    if (event.player_index ~= nil) then
+        player = game.players[event.player_index]
+        if (storage.player_respawns[player.name] == nil) then return end -- Player hasn't spawned yet.
+        spawn_player = player
+    else
+        local force = pod.force --[[@as LuaForce]]
+        if (force.name == storage.ocfg.gameplay.main_force_name) then return end
+        local primary_spawn = FindPrimarySpawnForForce(force)
+        if (primary_spawn == nil) then return end
+        spawn_player = game.players[primary_spawn.host_name]
+    end
+
+    -- Only one spawn is created, even if several pods are on their way.
+    if (FindCargoPodSpawn(pod, player, surface) ~= nil) then return end
+
+    log("A cargo pod leaving for " .. surface.name .. " triggered a secondary spawn for: " .. spawn_player.name)
+    SecondarySpawn(spawn_player, surface.name, false)
+end
+
+---Redirect the cargo pods coming down onto a planet to the spawn they belong to. Pods without a player riding in them
+---that can't be redirected yet are tracked for CargoPodHandlerOnTick.
 ---@param event EventData.on_cargo_pod_finished_ascending
 ---@return nil
 function OnCargoPodFinishedAscending(event)
     if (storage.cargo_pods == nil) then
+        --[[@type table<integer, LuaEntity>]]
         storage.cargo_pods = {}
     end
 
-    -- Only track pods that are launched from a space platform and do not have a player riding in it!
-    if (event.launched_by_rocket == false) and (event.player_index == nil) then
-        -- TODO: Check if we can trace the cargo pod to the player who launched it somehow.
-        -- TODO: Need to check if the planet surface has a landing pad here too if we can.
-        storage.cargo_pods[event.cargo_pod.unit_number] = event.cargo_pod
+    local pod = event.cargo_pod
+
+    -- If a pod with a player riding in it can't be redirected, SeparateSpawnsPlayerChangedSurface handles the player.
+    if (event.player_index ~= nil) then
+        TryRedirectCargoPod(pod, game.players[event.player_index])
+        return
+    end
+
+    -- Only handle pods that are launched from a space platform.
+    if (event.launched_by_rocket) then return end
+    if TryRedirectCargoPod(pod, nil) then return end
+
+    -- TODO: Check if we can trace the cargo pod to the player who launched it somehow.
+    local unit_number = pod.unit_number
+    if (unit_number ~= nil) and ShouldTrackCargoPod(pod) then
+        storage.cargo_pods[unit_number] = pod
     end
 end
 
----On tick, check if there are any cargo pods that need to be teleported to a spawn point.
+---On tick, handle any tracked cargo pods that couldn't be redirected when they finished ascending (e.g. their spawn
+---was still generating, or they belong to the main force), teleporting them to a spawn point where possible.
 ---@return nil
 function CargoPodHandlerOnTick()
     if (storage.cargo_pods == nil) then return end
 
+    -- TODO: The early returns below mean only one pod is handled per tick. This is a known limitation, any remaining
+    -- pods are handled on the following ticks.
     for index, pod in pairs(storage.cargo_pods) do
-        -- Pods sent from one platform to another land on a platform and are destroyed there,
-        -- so they never pass through the "surface without a platform" state below. The stored
-        -- entity reference becomes invalid and any API call on it would crash the game.
+
+        -- Pods can be destroyed before we see them descend (e.g. landing on a platform or removed by another mod).
+        -- The stored entity reference is then invalid and any API call on it would crash the game.
         if (not pod.valid) then
             storage.cargo_pods[index] = nil
-        -- Make sure the pod is now descending, which means the surface shouldn't have a platform.
+
+        -- Sanity check, we only store pods headed for a surface.
+        elseif (pod.cargo_pod_destination.type ~= defines.cargo_destination.surface) then
+            storage.cargo_pods[index] = nil
+            log("ERROR! Cargo pod destination is not a surface?")
+
+        -- The destination surface can be deleted while the pod is still valid (e.g. by another mod like Carna).
+        -- The game sends the pod back to the space platform that launched it, so we just stop tracking it.
+        elseif (GetCargoPodDestinationSurface(pod.cargo_pod_destination) == nil) then
+            storage.cargo_pods[index] = nil
+            log("Cargo pod destination surface is missing or invalid, no longer tracking pod: " .. tostring(index))
+
+        -- Wait until the pod has left the platform surface it launched from (it is descending) before handling it.
         elseif (pod.surface.platform == nil) then
-            local surface = pod.surface
-            local force = pod.force
+            -- Use the destination surface, not pod.surface, which may still report the surface it launched from.
+            local surface = GetCargoPodDestinationSurface(pod.cargo_pod_destination) --[[@as LuaSurface]]
+            local force = pod.force --[[@as LuaForce]] -- Always a LuaForce when read.
 
             -- Remove any pods that are landing on a surface we don't care about:
-            -- Check if secondary spawns are disabled
-            if (not storage.oarc_surfaces[surface.name] or not storage.oarc_surfaces[surface.name].secondary) then
+            -- Check if both primary and secondary spawns are disabled
+            local oarc_surface = storage.oarc_surfaces[surface.name]
+            if (not oarc_surface or not (oarc_surface.primary or oarc_surface.secondary)) then
                 storage.cargo_pods[index] = nil
                 return
             end
@@ -1887,9 +2083,16 @@ function CargoPodHandlerOnTick()
             end
 
             -- Check if the force is main force and warn that you need to manually retrieve your pods via command.
+            -- This is checked before the secondary spawn check so it also warns on primary-only surfaces (e.g. nauvis).
             -- TODO: Check if we can trace the cargo pod to the player who launched it somehow.
             if (force.name == storage.ocfg.gameplay.main_force_name) then
                 CompatSend(force, {"oarc-cargo-pod-main-force-warning"}, { color = force.color })
+                storage.cargo_pods[index] = nil
+                return
+            end
+
+            -- Only surfaces with secondary spawns enabled get pods redirected to a spawn.
+            if (not oarc_surface.secondary) then
                 storage.cargo_pods[index] = nil
                 return
             end
@@ -1960,6 +2163,21 @@ end
 --]]
 
 
+---Unlock a space location (e.g. a planet) for a force, so it shows as discovered.
+---unlock_space_location throws on a name that isn't a space location (such as a custom or modded non-planet
+---surface), so this checks the prototype exists first.
+---@param force LuaForce
+---@param location_name string
+---@return nil
+function UnlockSpaceLocationForForce(force, location_name)
+    if (prototypes.space_location[location_name] == nil) then
+        log("ERROR - UnlockSpaceLocationForForce - Not a space location: " .. location_name .. " for force: " .. force.name)
+        return
+    end
+
+    force.unlock_space_location(location_name)
+end
+
 ---Create a new player force (sets ceasefire and friendly status for all teams)
 ---@param force_name string
 ---@return LuaForce
@@ -1996,6 +2214,13 @@ end
 function CreatePlayerCustomForce(player)
     local newForce = CreatePlayerForce(player.name)
     player.force = newForce
+
+    local spawn_choices = storage.spawn_choices[player.name]
+    if (spawn_choices ~= nil) then
+        UnlockSpaceLocationForForce(newForce, spawn_choices.surface_name)
+    else
+        log("ERROR - CreatePlayerCustomForce - No spawn choices for player: " .. player.name)
+    end
 
     if (newForce.name == player.name) then
         SendBroadcastMsg({ "oarc-player-started-own-team", player.name })

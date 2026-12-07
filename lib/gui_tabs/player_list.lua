@@ -17,13 +17,14 @@ function CreatePlayerListTab(tab_container, player)
     -- Make a table: player name, force name, home surface, time played, gps button
     local player_table = scroll_pane.add {
         type = "table",
-        column_count = 6,
+        column_count = 7,
         style = "bordered_table",
     }
 
     --- Add the header rows
     AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-player"}, "caption_label")
     AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-force"}, "caption_label")
+    AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-BNO"}, "caption_label")
     AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-surface"}, "caption_label")
     AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-time-player"}, "caption_label")
     AddLabel(player_table, nil, {"oarc-player-list-tab-column-header-location"}, "caption_label")
@@ -49,6 +50,7 @@ end
 ---@param player_name string
 ---@param online boolean
 ---@return nil
+-- Player Name | Character Team | Character or BNO | Home Surface | Time Played | GPS Button | Online/Offline
 function AddPlayerRow(table, player_name, online)
     local player = game.players[player_name]
     if (player) then
@@ -62,6 +64,16 @@ function AddPlayerRow(table, player_name, online)
 
         -- List home surface name or holding pen
         local character = player.character
+        if online then
+            if character then
+                AddLabel(table, nil, {"oarc-player-list-tab-column-header-character"}, my_label_style)
+            else
+                AddLabel(table, nil, {"oarc-player-list-tab-column-header-brave-new-player"}, my_label_style)
+            end
+        else
+            AddLabel(table, nil, {"oarc-player-offline"}, my_label_style)
+        end
+        
         if character and (character.surface.name == HOLDING_PEN_SURFACE_NAME) then
             AddLabel(table, nil, {"oarc-player-waiting-to-spawn"}, my_label_style)
         else

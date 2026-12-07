@@ -117,7 +117,9 @@ end)
 -- end)
 
 script.on_event(defines.events.on_player_deconstructed_area, function(event)
-    AdoptSharedForceLightningAttractors(event)
+    if script.active_mods["space-age"] ~= nil then
+        AdoptSharedForceLightningAttractors(event)
+    end
 end)
 
 script.on_event(defines.events.on_player_driving_changed_state, function (event)
@@ -160,8 +162,14 @@ end)
 
 -- TODO: Possibly only enable this if space-age mod is enabled??
 script.on_event(defines.events.on_cargo_pod_finished_ascending, function (event)
-    -- I track cargo pods so I can re-direct them to a spawn point if there is no landing pad on the surface.
+    -- I re-direct cargo pods to a spawn point if there is no landing pad on the surface.
     OnCargoPodFinishedAscending(event)
+end)
+
+-- Added in Oarc 2.1.27 by OARC
+script.on_event(defines.events.on_cargo_pod_started_ascending, function (event)
+    -- I start generating a secondary spawn as soon as a pod leaves a platform hub, so it is ready when the pod lands.
+    OnCargoPodStartedAscending(event)
 end)
 
 ----------------------------------------

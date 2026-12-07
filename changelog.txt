@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.2.6
+Change:
+     - merged changes made by Oarc from his 2.1.27 build
+            Cargo part start ascending changes, generating a secondary spawn as soon as a pod 
+            leaves a platform hub, so it is ready when the pod lands.
+Fix: - Bug in game that assumed this ran only with space age. Ability to remove the fulgora ruin
+       attractors don't exist in non-space age and should not be attempted. Fixed
+    -  Slot of water added in VoidBlock, if you chose no moat. Fixed
+---------------------------------------------------------------------------------------------------
 Version: 2.2.5
 Change:
     - modified to enable admin to ban players that are not connected to the server. 

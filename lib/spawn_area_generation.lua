@@ -462,13 +462,15 @@ function AdoptSharedForceLightningAttractors(event)
     end)
     if skip then return end
 
-    local attractors = event.surface.find_entities_filtered {
-        area = event.area,
-        name = "fulgoran-ruin-attractor",
-        force = shared_force
-    }
-    for _, attractor in pairs(attractors) do
-        attractor.force = force
-        attractor.order_deconstruction(force, player)
+    if script.active_mods["space-age"] ~= nil then
+        local attractors = event.surface.find_entities_filtered {
+            area = event.area,
+            name = "fulgoran-ruin-attractor",
+            force = shared_force
+        }
+        for _, attractor in pairs(attractors) do
+            attractor.force = force
+            attractor.order_deconstruction(force, player)
+        end
     end
 end
