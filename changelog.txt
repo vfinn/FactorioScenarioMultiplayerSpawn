@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.2.7
+Change:
+    Fixed crash to non space age version of Factorio due to changes made for removal of fulgora
+    lightning attractors.  The mod was attempting to remove the attractors when they don't 
+    exist in non space age, which caused a crash.  Fixed
+---------------------------------------------------------------------------------------------------
 Version: 2.2.6
 Change:
      - merged changes made by Oarc from his 2.1.27 build
